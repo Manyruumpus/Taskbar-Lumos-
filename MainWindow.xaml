@@ -1,0 +1,70 @@
+﻿<Window x:Class="TaskbarLumos.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Taskbar Lumos"
+        Width="900" Height="600"
+        WindowStartupLocation="CenterScreen"
+        Background="#FF1E1E1E">
+    
+    <Window.Resources>
+        <Style x:Key="SidebarButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#FFE0E0E0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="20,15"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" 
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                            VerticalAlignment="Center"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#FF3E3E42"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+    
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="180"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+
+        <!-- Left Sidebar -->
+        <Border Grid.Column="0" Background="#FF2D2D30" BorderBrush="#FF3F3F46" BorderThickness="0,0,1,0">
+            <StackPanel Margin="0,20,0,0">
+                <Button x:Name="HomeButton" 
+                        Content="🏠 Home" 
+                        Style="{StaticResource SidebarButtonStyle}"
+                        Click="HomeButton_Click"/>
+                
+                <Button x:Name="SettingsButton" 
+                        Content="⚙️ Settings" 
+                        Style="{StaticResource SidebarButtonStyle}"
+                        Click="SettingsButton_Click"/>
+                
+                <Button x:Name="AboutButton" 
+                        Content="ℹ️ About" 
+                        Style="{StaticResource SidebarButtonStyle}"
+                        Click="AboutButton_Click"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Right Content Area -->
+        <Border Grid.Column="1" Background="#FF252526" Padding="20">
+            <Frame x:Name="ContentFrame" NavigationUIVisibility="Hidden"/>
+        </Border>
+    </Grid>
+</Window>
