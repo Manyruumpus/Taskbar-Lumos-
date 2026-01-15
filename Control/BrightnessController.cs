@@ -10,9 +10,250 @@ public sealed class BrightnessController
     private const uint MONITOR_DEFAULTTONEAREST = 2;
     private static int _currentColorTemp = 6500; // Default neutral (daylight)
     private static int _nightLightStrength = 0; // 0-100
-
-    public bool TryAdjustBrightnessAtPoint(int x, int y, int wheelDelta, int step, out int newPercent, out string message)
+    public bool TryGetBrightnessAtPoint(int x, int y, out int currentPercent, out string message)
     {
+        currentPercent = 0;
+
+        // 1) External monitors (DDC/CI)
+        if (TryGetBrightnessDdcci(x, y, out currentPercent, out message))
+            return true;
+
+        // 2) Internal display (WMI/CIM) – not per-monitor, but best-effort
+        if (TryGetBrightnessCim(out currentPercent, out message))
+            return true;
+
+        message = message ?? "GetBrightness failed.";
+        return false;
+    }
+    public bool TrySetBrightnessAtPoint(int x, int y, int newPercent, out string message)
+    {
+        newPercent = Math.Clamp(newPercent, 0, 100);
+
+        // 1) External monitors (DDC/CI)
+        if (TrySetBrightnessDdcci(x, y, newPercent, out message))
+            return true;
+
+        // 2) Internal display (WMI/CIM)
+        if (TrySetBrightnessCim(newPercent, out message))
+            return true;
+
+        message = message ?? "SetBrightness failed.";
+        return false;
+    }
+    private static bool TryGetBrightnessDdcci(int x, int y, out int currentPercent, out string message)
+    {
+        currentPercent = 0;
+        message = "";
+
+        try
+        {
+            var pt = new POINT { x = x, y = y };
+            var hMonitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            if (hMonitor == IntPtr.Zero)
+            {
+                message = "DDCCI(get): MonitorFromPoint returned null.";
+                return false;
+            }
+
+            if (!GetNumberOfPhysicalMonitorsFromHMONITOR(hMonitor, out var count) || count == 0)
+            {
+                message = "DDCCI(get): No physical monitors for this HMONITOR.";
+                return false;
+            }
+
+            var arr = new PHYSICAL_MONITOR[count];
+            if (!GetPhysicalMonitorsFromHMONITOR(hMonitor, count, arr))
+            {
+                message = "DDCCI(get): GetPhysicalMonitorsFromHMONITOR failed.";
+                return false;
+            }
+
+            try
+            {
+                var phys = arr[0].hPhysicalMonitor;
+                if (!GetMonitorBrightness(phys, out var min, out var cur, out var max))
+                {
+                    message = "DDCCI(get): GetMonitorBrightness failed.";
+                    return false;
+                }
+
+                currentPercent = (int)Math.Round((cur - min) * 100.0 / (max - min));
+                message = $"DDCCI(get) brightness: {currentPercent}%";
+                return true;
+            }
+            finally
+            {
+                DestroyPhysicalMonitors(count, arr);
+            }
+        }
+        catch (Exception ex)
+        {
+            message = "DDCCI(get) exception: " + ex.Message;
+            return false;
+        }
+    }
+    private static bool TrySetBrightnessDdcci(int x, int y, int newPercent, out string message)
+    {
+        message = "";
+
+        try
+        {
+            var pt = new POINT { x = x, y = y };
+            var hMonitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            if (hMonitor == IntPtr.Zero)
+            {
+                message = "DDCCI(set): MonitorFromPoint returned null.";
+                return false;
+            }
+
+            if (!GetNumberOfPhysicalMonitorsFromHMONITOR(hMonitor, out var count) || count == 0)
+            {
+                message = "DDCCI(set): No physical monitors for this HMONITOR.";
+                return false;
+            }
+
+            var arr = new PHYSICAL_MONITOR[count];
+            if (!GetPhysicalMonitorsFromHMONITOR(hMonitor, count, arr))
+            {
+                message = "DDCCI(set): GetPhysicalMonitorsFromHMONITOR failed.";
+                return false;
+            }
+
+            try
+            {
+                var phys = arr[0].hPhysicalMonitor;
+                if (!GetMonitorBrightness(phys, out var min, out var cur, out var max))
+                {
+                    message = "DDCCI(set): GetMonitorBrightness failed.";
+                    return false;
+                }
+
+                int next = (int)Math.Round(min + (newPercent / 100.0) * (max - min));
+                next = Math.Clamp(next, (int)min, (int)max);
+
+                if (!SetMonitorBrightness(phys, (uint)next))
+                {
+                    message = "DDCCI(set): SetMonitorBrightness failed.";
+                    return false;
+                }
+
+                message = $"DDCCI(set): {cur} -> {next} (target {newPercent}%)";
+                return true;
+            }
+            finally
+            {
+                DestroyPhysicalMonitors(count, arr);
+            }
+        }
+        catch (Exception ex)
+        {
+            message = "DDCCI(set) exception: " + ex.Message;
+            return false;
+        }
+    }
+
+    private static bool TryGetBrightnessCim(out int currentPercent, out string message)
+    {
+        currentPercent = 0;
+        message = "";
+
+        try
+        {
+            using var session = CimSession.Create(null);
+            const string ns = @"root/WMI";
+
+            foreach (var inst in session.EnumerateInstances(ns, "WmiMonitorBrightness"))
+            {
+                var activeObj = inst.CimInstanceProperties["Active"]?.Value;
+                bool active = activeObj is bool b && b;
+                if (!active) continue;
+
+                var curObj = inst.CimInstanceProperties["CurrentBrightness"]?.Value;
+                if (curObj == null) continue;
+
+                currentPercent = Convert.ToInt32(curObj);
+                message = $"CIM(get) brightness: {currentPercent}%";
+                return true;
+            }
+
+            message = "CIM(get): Could not find Active WmiMonitorBrightness instance.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            message = "CIM(get) exception: " + ex.Message;
+            return false;
+        }
+    }
+
+    private static bool TrySetBrightnessCim(int newPercent, out string message)
+    {
+        message = "";
+
+        try
+        {
+            using var session = CimSession.Create(null);
+            const string ns = @"root/WMI";
+
+            byte? current = null;
+            string? instanceName = null;
+
+            foreach (var inst in session.EnumerateInstances(ns, "WmiMonitorBrightness"))
+            {
+                var activeObj = inst.CimInstanceProperties["Active"]?.Value;
+                bool active = activeObj is bool b && b;
+                if (!active) continue;
+
+                current = Convert.ToByte(inst.CimInstanceProperties["CurrentBrightness"]?.Value);
+                instanceName = inst.CimInstanceProperties["InstanceName"]?.Value?.ToString();
+                break;
+            }
+
+            if (current is null || string.IsNullOrWhiteSpace(instanceName))
+            {
+                message = "CIM(set): Could not find Active WmiMonitorBrightness instance.";
+                return false;
+            }
+
+            CimInstance? methodsInst = null;
+            foreach (var inst in session.EnumerateInstances(ns, "WmiMonitorBrightnessMethods"))
+            {
+                var activeObj = inst.CimInstanceProperties["Active"]?.Value;
+                bool active = activeObj is bool b && b;
+                if (!active) continue;
+
+                var name = inst.CimInstanceProperties["InstanceName"]?.Value?.ToString();
+                if (string.Equals(name, instanceName, StringComparison.OrdinalIgnoreCase))
+                {
+                    methodsInst = inst;
+                    break;
+                }
+            }
+
+            if (methodsInst is null)
+            {
+                message = "CIM(set): No matching WmiMonitorBrightnessMethods instance.";
+                return false;
+            }
+
+            var parameters = new CimMethodParametersCollection
+            {
+                CimMethodParameter.Create("Brightness", (byte)newPercent, CimFlags.In),
+                CimMethodParameter.Create("Timeout", (uint)0, CimFlags.In),
+            };
+
+            session.InvokeMethod(ns, methodsInst, "WmiSetBrightness", parameters);
+
+            message = $"CIM(set): {current} -> {newPercent}";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            message = "CIM(set) exception: " + ex.Message;
+            return false;
+        }
+    }
+    public bool TryAdjustBrightnessAtPoint(int x, int y, int wheelDelta, int step, out int newPercent, out string message){
         newPercent = 0;
 
         // 1) Try DDCCI first (external monitors usually).
@@ -29,7 +270,6 @@ public sealed class BrightnessController
         message = message + " | " + cimMsg;
         return false;
     }
-
     private static bool TryAdjustBrightnessDdcci(int x, int y, int wheelDelta, int step, out int newPercent, out string message)
     {
         newPercent = 0;
@@ -217,6 +457,59 @@ public sealed class BrightnessController
 
         SetDeviceGammaRamp(hdc, ramp);
     }
+    private bool TryAdjustBlueLightDdcci(int x, int y, int wheelDelta, int step, out string message)
+    {
+        message = "";
+
+        var pt = new POINT { x = x, y = y };
+        var hMonitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        if (hMonitor == IntPtr.Zero) { message = "BlueLight: MonitorFromPoint null."; return false; }
+
+        if (!GetNumberOfPhysicalMonitorsFromHMONITOR(hMonitor, out var count) || count == 0)
+        { message = "BlueLight: No physical monitors."; return false; }
+
+        var arr = new PHYSICAL_MONITOR[count];
+        if (!GetPhysicalMonitorsFromHMONITOR(hMonitor, count, arr))
+        { message = "BlueLight: GetPhysicalMonitorsFromHMONITOR failed."; return false; }
+
+        try
+        {
+            var phys = arr[0].hPhysicalMonitor;
+
+            // Prefer Blue Gain (VCP 0x1A)
+            const byte VCP_BLUE_GAIN = 0x1A; // Video Gain Blue [web:37]
+            if (TryGetVcp(phys, VCP_BLUE_GAIN, out var cur, out var max, out _))
+            {
+                int direction = Math.Sign(wheelDelta);
+                int next = (int)cur - direction * step;   // scrolling up => reduce blue (more warm)
+                next = Math.Clamp(next, 0, (int)max);
+
+                if (TrySetVcp(phys, VCP_BLUE_GAIN, (uint)next, out var setMsg))
+                {
+                    message = $"Blue Light (DDC): BlueGain {cur}->{next} ({setMsg})";
+                    return true;
+                }
+            }
+
+            // Fallback: Color preset (VCP 0x14) Warm/Neutral/Cool (monitor-specific)
+            const byte VCP_COLOR_PRESET = 0x14; // Select Color Preset [web:37]
+            // Example mapping seen on some monitors: Warm=0x04, Neutral=0x05, Cool=0x08 [web:40]
+            uint preset = (wheelDelta > 0) ? 0x04u : 0x08u;
+
+            if (TrySetVcp(phys, VCP_COLOR_PRESET, preset, out var presetMsg))
+            {
+                message = $"Blue Light (DDC): ColorPreset set to 0x{preset:X2} ({presetMsg})";
+                return true;
+            }
+
+            message = "Blue Light: DDC unsupported (no BlueGain/ColorPreset).";
+            return false;
+        }
+        finally
+        {
+            DestroyPhysicalMonitors(count, arr);
+        }
+    }
 
     public bool TryAdjustNightLightStrength(int wheelDelta, int step, out string message)
     {
@@ -253,6 +546,16 @@ public sealed class BrightnessController
         }
     }
 
+    public bool TryAdjustNightLightStrengthAtPoint(int x, int y, int wheelDelta, int step, out string message)
+    {
+        // 1) Try DDC/CI on the monitor at (x,y)
+        if (TryAdjustBlueLightDdcci(x, y, wheelDelta, step, out message))
+            return true;
+
+        // 2) If DDC not supported, keep old gamma-ramp path (may not work under HDR)
+        return TryAdjustNightLightStrength(wheelDelta, step, out message);
+    }
+
     private static void ApplyNightLightGammaRamp(IntPtr hdc, int strength)
     {
         // Night light: reduce blue, boost red based on strength (0-100)
@@ -275,6 +578,34 @@ public sealed class BrightnessController
         }
 
         SetDeviceGammaRamp(hdc, ramp);
+    }
+    private static bool TryGetVcp(IntPtr physMon, byte code, out uint cur, out uint max, out string msg)
+    {
+        msg = "";
+        cur = 0;
+        max = 0;
+
+        if (!GetVCPFeatureAndVCPFeatureReply(physMon, code, IntPtr.Zero, out cur, out max))
+        {
+            msg = $"VCP 0x{code:X2} not supported (Get failed, err={Marshal.GetLastWin32Error()})";
+            return false;
+        }
+
+        msg = $"VCP 0x{code:X2} cur={cur} max={max}";
+        return true;
+    }
+
+    private static bool TrySetVcp(IntPtr physMon, byte code, uint value, out string msg)
+    {
+        msg = "";
+        if (!SetVCPFeature(physMon, code, value))
+        {
+            msg = $"VCP 0x{code:X2} set failed (err={Marshal.GetLastWin32Error()})";
+            return false;
+        }
+
+        msg = $"VCP 0x{code:X2} set={value}";
+        return true;
     }
 
     private static bool TryAdjustBrightnessCim(int wheelDelta, int step, out int newPercent, out string message)
@@ -399,4 +730,18 @@ public sealed class BrightnessController
 
     [DllImport("gdi32.dll", SetLastError = true)]
     private static extern bool GetDeviceGammaRamp(IntPtr hdc, ushort[] lpRamp);
+    [DllImport("Dxva2.dll", SetLastError = true)]
+    private static extern bool GetVCPFeatureAndVCPFeatureReply(
+        IntPtr hMonitor,
+        byte bVCPCode,
+        IntPtr pvct,               // can be null
+        out uint pdwCurrentValue,
+        out uint pdwMaximumValue);
+
+    [DllImport("Dxva2.dll", SetLastError = true)]
+    private static extern bool SetVCPFeature(
+        IntPtr hMonitor,
+        byte bVCPCode,
+        uint dwNewValue);
+
 }

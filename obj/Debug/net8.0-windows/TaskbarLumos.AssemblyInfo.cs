@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("TaskbarLumos")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+1c76e85aa7dec7d7f9353f37f93599f616d9e99b")]
 [assembly: System.Reflection.AssemblyProductAttribute("TaskbarLumos")]
 [assembly: System.Reflection.AssemblyTitleAttribute("TaskbarLumos")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

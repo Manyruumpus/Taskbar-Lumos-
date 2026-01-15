@@ -7,18 +7,22 @@ namespace TaskbarLumos.Hook;
 
 public sealed class MouseHook : IDisposable
 {
+    public event EventHandler<TaskbarWheelEventArgs>? TaskbarDoubleClick;
     public event EventHandler<TaskbarWheelEventArgs>? TaskbarWheel;
     public event EventHandler<TaskbarWheelEventArgs>? TaskbarMiddleClick;
-
     private IntPtr _hookId = IntPtr.Zero;
     private LowLevelMouseProc? _proc;
-
+    private uint _lastLeftUpTime;
+    private POINT _lastLeftUpPt;
+    private bool _lastLeftUpWasOnTaskbar;
     public void Start()
     {
         if (_hookId != IntPtr.Zero) return;
+        
+
 
         _proc = HookCallback;
-
+        
         using var curProcess = Process.GetCurrentProcess();
         using var curModule = curProcess.MainModule!;
         var hMod = GetModuleHandle(curModule.ModuleName);
@@ -26,6 +30,7 @@ public sealed class MouseHook : IDisposable
         _hookId = SetWindowsHookEx(WH_MOUSE_LL, _proc, hMod, 0);
         if (_hookId == IntPtr.Zero)
             throw new Win32Exception(Marshal.GetLastWin32Error());
+        
     }
 
     public void Stop()
@@ -75,7 +80,51 @@ public sealed class MouseHook : IDisposable
                     new TaskbarWheelEventArgs(0, cls, data.pt.x, data.pt.y));
             }
         }
+        // 3) Double click over taskbar -> TaskbarDoubleClick
+            if (wParam == (IntPtr)WM_LBUTTONDBLCLK)
+            {
+                var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                var hwnd = WindowFromPoint(data.pt);
+                var cls = GetWindowClassName(hwnd);
 
+                if (IsTaskbarClass(cls))
+                    TaskbarDoubleClick?.Invoke(this, new TaskbarWheelEventArgs(0, cls, data.pt.x, data.pt.y));
+            }
+            // 3) Left button up over taskbar -> detect double click manually
+            if (wParam == (IntPtr)WM_LBUTTONUP)
+            {
+                var data = Marshal.PtrToStructure<MSLLHOOKSTRUCT>(lParam);
+                var hwnd = WindowFromPoint(data.pt);
+                var cls = GetWindowClassName(hwnd);
+
+                bool onTaskbar = IsTaskbarClass(cls);
+
+                if (onTaskbar && _lastLeftUpWasOnTaskbar)
+                {
+                    uint dt = data.time - _lastLeftUpTime;
+                    uint dbl = GetDoubleClickTime();
+
+                    int dx = data.pt.x - _lastLeftUpPt.x;
+                    int dy = data.pt.y - _lastLeftUpPt.y;
+
+                    // small movement threshold so "double click" is stable
+                    if (dt <= dbl && (dx * dx + dy * dy) <= (6 * 6))
+                    {
+                        TaskbarDoubleClick?.Invoke(this,
+                            new TaskbarWheelEventArgs(0, cls, data.pt.x, data.pt.y));
+
+                        // reset so triple-click doesn't fire twice
+                        _lastLeftUpTime = 0;
+                        _lastLeftUpWasOnTaskbar = false;
+
+                        return CallNextHookEx(_hookId, nCode, wParam, lParam);
+                    }
+                }
+
+                _lastLeftUpTime = data.time;
+                _lastLeftUpPt = data.pt;
+                _lastLeftUpWasOnTaskbar = onTaskbar;
+            }
         return CallNextHookEx(_hookId, nCode, wParam, lParam);
     }
 
@@ -93,6 +142,12 @@ public sealed class MouseHook : IDisposable
     private const int WM_MOUSEWHEEL = 0x020A; 
     private const int WM_MBUTTONDOWN = 0x0207;
     private const int WM_MBUTTONUP = 0x0208;
+    private const int WM_LBUTTONDBLCLK = 0x0203;
+    private const int WM_LBUTTONUP = 0x0202;
+
+
+
+
 
     private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
 
@@ -130,4 +185,7 @@ public sealed class MouseHook : IDisposable
 
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     private static extern IntPtr GetModuleHandle(string? lpModuleName);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();    
 }

@@ -10,11 +10,11 @@ none
 false
 TRACE;DEBUG;NET;NET8_0;NETCOREAPP
 C:\dev\taskbar-lumos\TaskbarLumos\App.xaml
-7-838250295
+6-1604317784
 
-222006880866
+2133603080
 218969032702
-MainWindow.xaml;OSD\OsdWindow.xaml;Pages\AboutPage.xaml;Pages\HomePage.xaml;Pages\KeyRecorderDialog.xaml;Pages\SettingsPage.xaml;SettingsWindow.xaml;
+MainWindow.xaml;OSD\OsdWindow.xaml;Pages\AboutPage.xaml;Pages\HomePage.xaml;Pages\KeyRecorderDialog.xaml;Pages\SettingsPage.xaml;
 
 False
 

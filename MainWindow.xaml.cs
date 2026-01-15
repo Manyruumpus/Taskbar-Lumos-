@@ -16,16 +16,16 @@ namespace TaskbarLumos
         private LumosMode _mode = LumosMode.Brightness;
         private readonly VolumeController _volume = new();
         private readonly BrightnessController _brightness = new();
-        
+        private readonly FocusDimController _focusDim;
         private HomePage? _homePage;
 
         public MainWindow()
         {
             InitializeComponent();
+            _focusDim = new FocusDimController(_brightness);
             Loaded += OnLoaded;
             Closing += OnClosing;
             Closed += (_, _) => _hook.Dispose();
-            
             // Show Home page by default
             ShowHomePage();
         }
@@ -102,7 +102,7 @@ namespace TaskbarLumos
                             switch (featureName)
                             {
                                 case "NightLight":
-                                    ok = _brightness.TryAdjustNightLightStrength(ev.Delta, step, out msg);
+                                    ok = _brightness.TryAdjustNightLightStrengthAtPoint(ev.X, ev.Y, ev.Delta, step, out msg);
                                     // Extract value from message (Night Light: 50% strength)
                                     var parts = msg.Split(':');
                                     if (parts.Length > 1 && int.TryParse(parts[1].Trim().Replace("% strength", ""), out int v))
@@ -155,6 +155,21 @@ namespace TaskbarLumos
                     UpdateHomeStatus($"Mode={_mode} | Shift={shift} | Alt={alt} | Ctrl={ctrl}\n" +
                                     $"Delta={ev.Delta} | {ev.WindowClass} | ({ev.X},{ev.Y})\n" +
                                     (ok ? msg : $"FAILED: {msg}"));
+                };
+                
+                _hook.TaskbarDoubleClick += (_, ev) =>
+                {
+                    // don’t block the hook thread
+                    _ = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        int dimLevel = 20; // simple default for now
+                        _focusDim.ToggleAtPoint(ev.X, ev.Y, dimLevel, out var msg);
+                        Dispatcher.Invoke(() =>
+                        {
+                            UpdateHomeStatus(msg);
+                            _osd.ShowAtPoint("Focus Dim", _focusDim.IsEnabled ? dimLevel : 100, ev.X, ev.Y);
+                        });
+                    });
                 };
 
                 _hook.Start();
